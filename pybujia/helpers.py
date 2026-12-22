@@ -285,15 +285,18 @@ def get_spark_session(
 
     If a session already exists it's reused, and settings that are fixed when Spark starts,
     like the warehouse directory and the Java options, keep their first values. A warning
-    is raised when the requested warehouse directory differs from the one in use.
+    is raised when an explicitly requested warehouse directory differs from the one in use.
 
     Args:
-        warehouse_dir (Optional[str]): Optional warehouse directory.
+        warehouse_dir (Optional[str]): Optional warehouse directory. When omitted, an existing
+            session is reused as is, otherwise a "pyspark-data" directory next to the caller's
+            file is used.
         extra_configs (Optional[dict[str, str]]): Additional Spark configs.
 
     Returns:
         SparkSession: Configured Spark session.
     """
+    warehouse_dir_requested = warehouse_dir is not None or "spark.sql.warehouse.dir" in (extra_configs or {})
     if warehouse_dir is None:
         caller_file = inspect.stack()[1].filename
         warehouse_dir = os.path.join(os.path.dirname(caller_file), "pyspark-data")
@@ -311,7 +314,12 @@ def get_spark_session(
 
     existing_session = SparkSession.getActiveSession()
     if existing_session is not None:
-        _warn_if_warehouse_ignored(existing_session, str(configs["spark.sql.warehouse.dir"]))
+        if warehouse_dir_requested:
+            _warn_if_warehouse_ignored(existing_session, str(configs["spark.sql.warehouse.dir"]))
+        # Some Spark versions (3.0) copy builder options into the existing session, so new
+        # databases would go to the new directory while the rest stays in the old one.
+        # Not passing it keeps the first session's directory for everything.
+        del configs["spark.sql.warehouse.dir"]
 
     builder = SparkSession.builder.appName("unit-tests")  # type: ignore
     for key, value in configs.items():

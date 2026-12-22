@@ -510,9 +510,20 @@ class TestPyBujia:
             getattr(self._fixtures, method)("my_db.missing")
 
     def test_get_spark_session_warns_when_warehouse_dir_ignored(self, tmp_path) -> None:
+        current_dir = self._spark.sparkContext.getConf().get("spark.sql.warehouse.dir")
+        assert current_dir is not None
         with pytest.warns(UserWarning, match="warehouse_dir .* is ignored"):
             session = get_spark_session(str(tmp_path / "other-warehouse"))
         assert session is self._spark
+
+        # New databases must still go to the directory in use (Spark 3.0 used to switch them)
+        session.sql("CREATE DATABASE IF NOT EXISTS warehouse_probe_db")
+        try:
+            rows = session.sql("DESCRIBE DATABASE warehouse_probe_db").collect()
+            location = next(row[1] for row in rows if row[0] == "Location")
+            assert location.removeprefix("file:").startswith(current_dir.removeprefix("file:"))
+        finally:
+            session.sql("DROP DATABASE IF EXISTS warehouse_probe_db CASCADE")
 
     def test_get_spark_session_no_warning_for_current_warehouse_dir(self) -> None:
         current_dir = self._spark.sparkContext.getConf().get("spark.sql.warehouse.dir")
@@ -522,4 +533,11 @@ class TestPyBujia:
             get_spark_session(current_dir)  # file: URI form
             get_spark_session(current_dir.removeprefix("file:"))  # Plain path form
         # Only pybujia's own warning matters: some pyspark versions warn about their internals here
+        assert not [w for w in caught if "is ignored" in str(w.message)]
+
+    def test_get_spark_session_without_dir_reuses_session_silently(self) -> None:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            session = get_spark_session()
+        assert session is self._spark
         assert not [w for w in caught if "is ignored" in str(w.message)]
