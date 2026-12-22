@@ -9,8 +9,11 @@ from typing import Final
 from decimal import Decimal
 from pyspark.sql import SparkSession
 from pyspark.sql.types import (
+    ArrayType,
     BooleanType,
     IntegerType,
+    LongType,
+    MapType,
     StringType,
     StructField,
     StructType,
@@ -466,3 +469,36 @@ class TestPyBujia:
     )
     def test_max_bipartite_matching(self, candidates, num_right, expected) -> None:
         assert _max_bipartite_matching(candidates, num_right) == expected
+
+    @staticmethod
+    def _one_column_schema(data_type) -> StructType:
+        return StructType([StructField("c", data_type, True)])
+
+    @pytest.mark.parametrize(
+        "result_type, expected_type",
+        [
+            (  # Struct field nullability
+                StructType([StructField("a", IntegerType(), True)]),
+                StructType([StructField("a", IntegerType(), False)]),
+            ),
+            (ArrayType(IntegerType(), True), ArrayType(IntegerType(), False)),  # Array elements
+            (MapType(StringType(), IntegerType(), True), MapType(StringType(), IntegerType(), False)),  # Map values
+            (  # Struct nested inside an array
+                ArrayType(StructType([StructField("a", IntegerType(), True)]), True),
+                ArrayType(StructType([StructField("a", IntegerType(), False)]), True),
+            ),
+        ],
+    )
+    def test_compare_dfs_schemas_nested_nullability(self, result_type, expected_type) -> None:
+        result_schema = self._one_column_schema(result_type)
+        expected_schema = self._one_column_schema(expected_type)
+        with pytest.raises(AssertionError, match="First difference: \\('c'"):
+            compare_dfs_schemas(result_schema, expected_schema, check_nullability=True)
+        compare_dfs_schemas(result_schema, expected_schema, check_nullability=False)
+
+    @pytest.mark.parametrize("check_nullability", [True, False])
+    def test_compare_dfs_schemas_nested_type_mismatch(self, check_nullability) -> None:
+        result_schema = self._one_column_schema(StructType([StructField("a", IntegerType(), True)]))
+        expected_schema = self._one_column_schema(StructType([StructField("a", LongType(), True)]))
+        with pytest.raises(AssertionError, match="Schemas mismatch found"):
+            compare_dfs_schemas(result_schema, expected_schema, check_nullability=check_nullability)

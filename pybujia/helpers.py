@@ -9,7 +9,7 @@ from decimal import Decimal, localcontext
 from . import PyBujia
 
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql.types import StructType
+from pyspark.sql.types import ArrayType, DataType, MapType, StructType
 
 
 DEFAULT_FLOAT_ABS_TOL: float = 1e-9
@@ -206,15 +206,52 @@ def compare_dfs_schemas(
         AssertionError: If schemas differ.
     """
 
-    def schema_to_tuple_list(schema: StructType) -> list:
-        return [(f.name, f.dataType.simpleString(), f.nullable if check_nullability else None) for f in schema.fields]
+    result_columns = _type_signature(result_schema, check_nullability)[1]
+    expected_columns = _type_signature(expected_schema, check_nullability)[1]
 
-    result_columns = schema_to_tuple_list(result_schema)
-    expected_columns = schema_to_tuple_list(expected_schema)
+    if result_columns == expected_columns:
+        return
 
-    assert (
-        result_columns == expected_columns
-    ), f"Schemas mismatch found:\nResult:   {result_schema}\nExpected: {expected_schema}"
+    first_difference = ""
+    for result_column, expected_column in zip(result_columns, expected_columns):
+        if result_column != expected_column:
+            first_difference = f"First difference: {result_column} vs expected {expected_column}\n"
+            break
+    raise AssertionError(
+        f"Schemas mismatch found (check_nullability={check_nullability}):\n{first_difference}"
+        f"Result:   {result_schema}\nExpected: {expected_schema}"
+    )
+
+
+def _type_signature(data_type: DataType, check_nullability: bool) -> Any:
+    """Builds a comparable signature of a Spark type, recursing into structs, arrays and maps.
+
+    Nested nullability (struct fields, array elements, map values) is included only when
+    `check_nullability` is True. Leaf types are compared by their simple string, so for example
+    decimal precision and scale count. Field metadata is ignored.
+    """
+
+    def nullability(flag: bool) -> Optional[bool]:
+        return flag if check_nullability else None
+
+    if isinstance(data_type, StructType):
+        return (
+            "struct",
+            [
+                (field.name, _type_signature(field.dataType, check_nullability), nullability(field.nullable))
+                for field in data_type.fields
+            ],
+        )
+    if isinstance(data_type, ArrayType):
+        return ("array", _type_signature(data_type.elementType, check_nullability), nullability(data_type.containsNull))
+    if isinstance(data_type, MapType):
+        return (
+            "map",
+            _type_signature(data_type.keyType, check_nullability),
+            _type_signature(data_type.valueType, check_nullability),
+            nullability(data_type.valueContainsNull),
+        )
+    return data_type.simpleString()
 
 
 def compare_dfs(
