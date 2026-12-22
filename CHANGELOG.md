@@ -27,7 +27,7 @@ These can make existing tests fail. In most cases the test was passing or failin
 
 ### Other changes
 
-- pyspark 3.0 is tested in CI, with Python 3.9.
+- CI tests pyspark 3.0, the minimum version, with Python 3.9, and pyspark 4.3, the latest release, with Python 3.13.
 - Building the package requires setuptools 77 or later.
 - The README explains how to share one Spark session across test files with a `conftest.py`, and its example fixture loads again.
 
