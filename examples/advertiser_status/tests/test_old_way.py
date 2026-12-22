@@ -47,7 +47,7 @@ class TestOldWayAdvertiserJob:
 
     def _get_expected_df(self) -> DataFrame:
         table_schema = StructType(
-            [StructField("user_id", StringType(), True), StructField("new_status", StringType(), True)]
+            [StructField("user_id", StringType(), True), StructField("new_status", StringType(), False)]
         )
         table_data = [
             {"user_id": "bing", "new_status": "CHURN"},
