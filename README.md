@@ -11,7 +11,7 @@ Includes helpers to make writing PySpark unit tests easier.
 
 - Python >= 3.9
 - PySpark >= 3.0.0
-- Java JDK => 8, 11, 17 or 21
+- Java JDK 8, 11, 17 or 21
 - OS Linux or macOS
 
 ## Installation
@@ -28,7 +28,7 @@ You can add here the requirements and details
 
 # Table: my_db.user_actions
 
-| user_id `integer` |  event_id `integer` |  event_type `integer` |  event_date  `timestamp`  |
+| user_id `integer` |  event_id `integer` |  event_type `string`  |  event_date  `timestamp`  |
 | ----------------- | ------------------- | --------------------- | ------------------------- |
 | 445               |  7765               |  sign-in              |  2022-05-31 12:00:00      |
 | 445               |  3634               |  like                 |  2022-06-05 12:00:00      |
@@ -61,7 +61,7 @@ def test_user_actions_method_transformation(self) -> None:
     # Your Spark job
     spark_job = UserActionsJob(self._spark)
 
-    # Getting the table fixtures defined in the file "solutions.test.md"
+    # Getting the table fixtures defined in the file "solution.tests.md"
     fixtures = PyBujia(
         os.path.join(self.CURRENT_DIR, "solution.tests.md"),  # Fixtures file full path
         self._spark,  # Spark session
@@ -70,7 +70,7 @@ def test_user_actions_method_transformation(self) -> None:
     # This method is generic, it can test any transformation method
     spark_method_test(
         spark_job._transformation,  # Transformation method defined in your Spark job
-        fixtures,  # Tables defined in the file "solutions.tests.md"
+        fixtures,  # Tables defined in the file "solution.tests.md"
         input_args=["my_db.user_actions"],  # Input table name
         expected_result="my_db.output__expected",  # Output/expected table name
     )
@@ -80,7 +80,7 @@ If you want to test the whole job, end to end, not just a method:
 
 ```python
 def test_user_actions_job_solution(self):
-    # Getting the table fixtures defined in the file "solutions.test.md"
+    # Getting the table fixtures defined in the file "solution.tests.md"
     fixtures = PyBujia(
         os.path.join(self.CURRENT_DIR, "solution.tests.md"),  # Fixtures file full path
         self._spark,  # Spark session
@@ -92,7 +92,7 @@ def test_user_actions_job_solution(self):
         UserActionsJob.INPUT_TABLES,  # List of input tables
         UserActionsJob.OUTPUT_TABLES, # List of output/expected tables
         lambda: UserActionsJob(self._spark).run(),  # Callback that triggers the Spark job execution
-        fixtures,  # Tables defined in the file "solutions.tests.md"
+        fixtures,  # Tables defined in the file "solution.tests.md"
     )
 ```
 
@@ -103,7 +103,7 @@ PySpark job implementation:
 ```python
 from typing import Final
 
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, SparkSession
 import pyspark.sql.functions as F
 
 
@@ -177,7 +177,7 @@ Note: You'll need to have Java JDK >=8 installed in your OS
 - Running the unit tests
 
 ```bash
-PYTHONPATH=. python3 -m pytest -vvs . examples/user_retention/tests/test_user_actions.py
+PYTHONPATH=. python3 -m pytest -vvs examples/user_retention/tests/test_user_actions.py
 ```
 
 You can check the example full implementation [here](examples/user_retention/)
