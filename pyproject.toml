@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pybujia"
-version = "0.1.0"
+version = "0.2.0"
 description = "Enables human-readable formats like Markdown or Spark's .show() for unit test input/expected tables — easy to document and version, making test data changes simple to track and review"
 authors = [{ name = "Juan Pablo Guereca", email = "juanpablo@guereca.com" }]
 readme = "README.md"
