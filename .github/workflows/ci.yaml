@@ -19,6 +19,12 @@ jobs:
         include:
           # ubuntu
 
+          # pyspark 3.0.0, the minimum version in pyproject.toml.
+          # Python 3.9 has no setup-python build for Ubuntu 26.04 (ubuntu-latest).
+          - pyspark-version: "3.0.0"
+            python-version: "3.9"
+            os: ubuntu-24.04
+            java-version: "11"
 
           # pyspark 3.1.1
           - pyspark-version: "3.1.1"
@@ -68,17 +74,12 @@ jobs:
             os: ubuntu-latest
             java-version: "17"
 
-          # macos
-
-          # pyspark 3.3.0
-          - pyspark-version: "3.3.0"
-            python-version: "3.10"
-            os: macos-latest
+          # pyspark 4.3.0, the latest release (needs Python 3.11+)
+          - pyspark-version: "4.3.0"
+            python-version: "3.13"
+            os: ubuntu-latest
             java-version: "17"
-          - pyspark-version: "3.3.0"
-            python-version: "3.9"
-            os: macos-latest
-            java-version: "11"
+
 
     name: ${{ matrix.os }} Spark${{ matrix.pyspark-version }} Py${{ matrix.python-version }} JDK${{ matrix.java-version }}
 

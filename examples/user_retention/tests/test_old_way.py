@@ -111,9 +111,9 @@ class TestUserActionsJob:
 
     def _get_expected_df(self) -> DataFrame:
         table_schema = StructType(
-            [StructField("month", IntegerType(), True), StructField("monthly_active_users", LongType(), True)]
+            [StructField("month", IntegerType(), True), StructField("monthly_active_users", LongType(), False)]
         )
-        table_data = [{"month": 6, "monthly_active_users": 1}, {"month": 7, "monthly_active_users": 8}]
+        table_data = [{"month": 6, "monthly_active_users": 1}, {"month": 7, "monthly_active_users": 2}]
         return self._spark.createDataFrame(table_data, table_schema)  # type: ignore
 
     def test_old_way__transformation_with_sql(self) -> None:

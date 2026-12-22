@@ -11,8 +11,8 @@ Includes helpers to make writing PySpark unit tests easier.
 
 - Python >= 3.9
 - PySpark >= 3.0.0
-- Java JDK => 8, 11, 17 or 21
-- OS Linux or macOS
+- Java JDK 8, 11, 17 or 21
+- OS Linux, which CI tests. macOS is known to work but isn't tested in CI.
 
 ## Installation
 
@@ -28,7 +28,7 @@ You can add here the requirements and details
 
 # Table: my_db.user_actions
 
-| user_id `integer` |  event_id `integer` |  event_type `integer` |  event_date  `timestamp`  |
+| user_id `integer` |  event_id `integer` |  event_type `string`  |  event_date  `timestamp`  |
 | ----------------- | ------------------- | --------------------- | ------------------------- |
 | 445               |  7765               |  sign-in              |  2022-05-31 12:00:00      |
 | 445               |  3634               |  like                 |  2022-06-05 12:00:00      |
@@ -50,7 +50,7 @@ Input table: my_db.user_actions
 |  month `integer` |  monthly_active_users `long` |
 | ---------------- | ---------------------------- |
 |  6               |  1                           |
-|  7               |  8                           |
+|  7               |  2                           |
 
 You can add more clarifications here too.
 
@@ -61,7 +61,7 @@ def test_user_actions_method_transformation(self) -> None:
     # Your Spark job
     spark_job = UserActionsJob(self._spark)
 
-    # Getting the table fixtures defined in the file "solutions.test.md"
+    # Getting the table fixtures defined in the file "solution.tests.md"
     fixtures = PyBujia(
         os.path.join(self.CURRENT_DIR, "solution.tests.md"),  # Fixtures file full path
         self._spark,  # Spark session
@@ -70,7 +70,7 @@ def test_user_actions_method_transformation(self) -> None:
     # This method is generic, it can test any transformation method
     spark_method_test(
         spark_job._transformation,  # Transformation method defined in your Spark job
-        fixtures,  # Tables defined in the file "solutions.tests.md"
+        fixtures,  # Tables defined in the file "solution.tests.md"
         input_args=["my_db.user_actions"],  # Input table name
         expected_result="my_db.output__expected",  # Output/expected table name
     )
@@ -80,7 +80,7 @@ If you want to test the whole job, end to end, not just a method:
 
 ```python
 def test_user_actions_job_solution(self):
-    # Getting the table fixtures defined in the file "solutions.test.md"
+    # Getting the table fixtures defined in the file "solution.tests.md"
     fixtures = PyBujia(
         os.path.join(self.CURRENT_DIR, "solution.tests.md"),  # Fixtures file full path
         self._spark,  # Spark session
@@ -92,7 +92,7 @@ def test_user_actions_job_solution(self):
         UserActionsJob.INPUT_TABLES,  # List of input tables
         UserActionsJob.OUTPUT_TABLES, # List of output/expected tables
         lambda: UserActionsJob(self._spark).run(),  # Callback that triggers the Spark job execution
-        fixtures,  # Tables defined in the file "solutions.tests.md"
+        fixtures,  # Tables defined in the file "solution.tests.md"
     )
 ```
 
@@ -103,7 +103,7 @@ PySpark job implementation:
 ```python
 from typing import Final
 
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, SparkSession
 import pyspark.sql.functions as F
 
 
@@ -119,19 +119,21 @@ class UserActionsJob:
         (DB_NAME, "output"),
     ]
 
+    # Events that make a user active
+    ACTIVE_EVENT_TYPES: Final[tuple[str, ...]] = ("sign-in", "like", "comment")
+
     def __init__(self, spark: SparkSession) -> None:
         self._spark = spark
 
     # All the transformation logic
     def _transformation(self, user_actions_df: DataFrame) -> DataFrame:
-        clean_df = (
-            user_actions_df.withColumn("current_year_month", F.date_format("event_date", "yyyy-MM"))
-            .withColumn(
-                "previous_year_month",
-                F.date_format(F.add_months(user_actions_df.event_date, -1), "yyyy-MM"),
-            )
-            .select("user_id", "current_year_month", "previous_year_month")
-        )
+        active_events_df = user_actions_df.where(F.col("event_type").isin(*self.ACTIVE_EVENT_TYPES))
+        # One row per user and month, so the join below counts each user once
+        clean_df = active_events_df.select(
+            "user_id",
+            F.date_format("event_date", "yyyy-MM").alias("current_year_month"),
+            F.date_format(F.add_months("event_date", -1), "yyyy-MM").alias("previous_year_month"),
+        ).distinct()
 
         return (
             clean_df.alias("current")
@@ -177,10 +179,46 @@ Note: You'll need to have Java JDK >=8 installed in your OS
 - Running the unit tests
 
 ```bash
-PYTHONPATH=. python3 -m pytest -vvs . examples/user_retention/tests/test_user_actions.py
+PYTHONPATH=. python3 -m pytest -vvs examples/user_retention/tests/test_user_actions.py
 ```
 
 You can check the example full implementation [here](examples/user_retention/)
+
+## Sharing one Spark session across test files
+
+`get_spark_session()` returns the Spark session already running in the process, if there is one. Spark fixes some settings, like the warehouse directory where tables are stored, when the first session starts, so a later call can't change them. Passing a different `warehouse_dir` to a later call gives a `UserWarning`, and the first directory keeps being used.
+
+To give the whole test run one session and one warehouse directory, create it in a `conftest.py` at the root of your tests:
+
+```python
+from typing import Iterator
+
+import pytest
+
+from pybujia.helpers import get_spark_session
+
+from pyspark.sql import SparkSession
+
+
+@pytest.fixture(scope="session", autouse=True)
+def spark_session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SparkSession]:
+    spark = get_spark_session(str(tmp_path_factory.mktemp("pyspark-warehouse")))
+    yield spark
+    spark.stop()
+```
+
+The fixture runs before any test class is set up. In each test class, call `get_spark_session()` without a directory to reuse that session:
+
+```python
+class TestUserActionsJob:
+    _spark: SparkSession
+
+    @classmethod
+    def setup_class(cls) -> None:
+        cls._spark = get_spark_session()
+```
+
+Without a `conftest.py`, the first call creates the session with a `pyspark-data` directory next to the calling test file.
 
 ## Structure and Guidelines for Data Fixtures
 

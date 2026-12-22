@@ -28,11 +28,28 @@ jobs:
       - name: Build the package
         run: python -m build
 
+      # The "## <version>" section of CHANGELOG.md, for tag v<version>.
+      # Fails the release when the section is missing or empty.
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v header="## ${version}" '
+            $0 == header || index($0, header " ") == 1 { found = 1; next }  # Allows "## 0.2.0 - 2027-01-15"
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > "${RUNNER_TEMP}/release-notes.md"
+          if ! grep -q '[^[:space:]]' "${RUNNER_TEMP}/release-notes.md"; then
+            echo "::error::CHANGELOG.md has no '## ${version}' section with notes" >&2
+            exit 1
+          fi
+
+      # The CHANGELOG section comes first, followed by GitHub's list of merged pull requests
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: "Release ${{ github.ref_name }}"
           tag_name: ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: true
           files: |
             dist/*.whl

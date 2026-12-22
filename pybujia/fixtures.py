@@ -156,8 +156,14 @@ class PyBujia:
 
         Returns:
             StructType: The schema for the table.
+
+        Raises:
+            TableNotFoundError: If table name does not exist.
         """
-        return self._schemas[name]
+        try:
+            return self._schemas[name]
+        except KeyError as ex:
+            raise TableNotFoundError(f"Table not found '{name}'") from ex
 
     def get_dataframe(self, name: str) -> DataFrame:
         """Gets a Spark DataFrame from a table.
@@ -257,8 +263,19 @@ class PyBujia:
         if not table_schema_id:
             if not data_types:
                 data_types = data.pop(0)
+            if len(data_types) != len(columns_names):
+                raise DataParsingError(
+                    f"Expected {len(columns_names)} data types for columns {columns_names}, got {len(data_types)}: "
+                    f"{data_types}"
+                )
             clean_data_types = (col_val.replace("`", "").replace("*", "") for col_val in data_types)
             result_schema = dict(zip(columns_names, clean_data_types))
+        for row_num, row in enumerate(data, start=1):
+            if len(row) != len(columns_names):
+                raise DataParsingError(
+                    f"Data row {row_num} has {len(row)} values but there are {len(columns_names)} columns "
+                    f"{columns_names}: {row}. Check that the row starts and ends with '|'."
+                )
         result_data = [dict(zip(columns_names, row)) for row in data]
         return result_data, result_schema, table_schema_id
 
@@ -288,6 +305,9 @@ class PyBujia:
                 data_types.append(col_type)
         if data_types and len(col_names) != len(data_types):
             raise DataParsingError(f"Some columns are missing the data types: {header}")
+        duplicated = sorted({name for name in col_names if col_names.count(name) > 1})
+        if duplicated:
+            raise DataParsingError(f"Duplicated column names {duplicated} in header: {header}")
         return col_names, data_types
 
     @staticmethod
@@ -344,7 +364,12 @@ class PyBujia:
         schemas = {}
 
         for table_name, lines in table_blocks:
-            extracted_table, extracted_schema, table_schema_id = cls._extract_table(lines)
+            if table_name in tables:
+                raise DataParsingError(f"Table '{table_name}' is defined more than once in '{fixtures_file}'")
+            try:
+                extracted_table, extracted_schema, table_schema_id = cls._extract_table(lines)
+            except DataParsingError as ex:
+                raise DataParsingError(f"Error parsing table '{table_name}' in '{fixtures_file}': {ex}") from ex
 
             if table_schema_id and not schemas_fetcher:
                 raise SchemaNotFoundError(
@@ -413,7 +438,7 @@ class PyBujia:
                 return False
             if val == "true":
                 return True
-            return None
+            raise ValueError(f"Invalid boolean value {col_value!r}, expected 'true', 'false' or the null literal")
         return col_value
 
     def _convert_table(self, table: list[dict], schema: StructType) -> list[dict]:

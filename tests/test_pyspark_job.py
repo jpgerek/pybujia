@@ -1,9 +1,9 @@
 import os
-import shutil
-import uuid
 
 from typing import Final
 from datetime import datetime
+
+import pytest
 
 from pybujia import PyBujia
 
@@ -24,7 +24,6 @@ from pyspark.sql.types import StructType
 
 class TestPysparkJob:
     CURRENT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-    PYSPARK_DATA_DIR: Final[str] = os.path.join(CURRENT_DIR, "pyspark-data", str(uuid.uuid4()))
     FIXTURES_FILE = os.path.join(CURRENT_DIR, "pyspark_job.tests.md")
 
     _spark: SparkSession
@@ -32,9 +31,7 @@ class TestPysparkJob:
 
     @classmethod
     def setup_class(cls) -> None:
-        cls.teardown_class()
-
-        cls._spark = get_spark_session(cls.PYSPARK_DATA_DIR)
+        cls._spark = get_spark_session()  # Reuses the session from conftest.py
 
         all_tables = MyPySparkJob.INPUT_TABLES + MyPySparkJob.OUTPUT_TABLES
         all_dbs = {db for db, _ in all_tables}
@@ -44,10 +41,6 @@ class TestPysparkJob:
         # Freezing time so the unit tests pass every day
         cls._current_datetime = datetime(2025, 1, 1, 9, 0, 0)
         MyPySparkJob.set_current_datetime(cls._current_datetime)
-
-    @classmethod
-    def teardown_class(cls) -> None:
-        shutil.rmtree(cls.PYSPARK_DATA_DIR, ignore_errors=True)
 
     def test__transformation(self) -> None:
         """Test only for the transformation method"""
@@ -178,3 +171,22 @@ class TestPysparkJob:
             lambda: MyPySparkJob(self._spark).run(),
             fixtures,
         )
+
+    def test_spark_job_without_output_write_fails(self) -> None:
+        """A job that doesn't write its output must fail, even if an earlier run left the output table behind"""
+        fixtures = PyBujia(self.FIXTURES_FILE, self._spark)
+        spark_job_test(
+            self._spark,
+            MyPySparkJob.INPUT_TABLES,
+            MyPySparkJob.OUTPUT_TABLES,
+            lambda: MyPySparkJob(self._spark).run(),
+            fixtures,
+        )
+        with pytest.raises(Exception, match="(?i)table.or.view.not.found"):
+            spark_job_test(
+                self._spark,
+                MyPySparkJob.INPUT_TABLES,
+                MyPySparkJob.OUTPUT_TABLES,
+                lambda: None,  # Doesn't write anything
+                fixtures,
+            )
