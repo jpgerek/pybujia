@@ -2,6 +2,7 @@ import json
 import math
 import os
 import inspect
+from collections import deque
 from typing import Any, Callable, Optional, Union
 from decimal import Decimal, localcontext
 
@@ -81,6 +82,9 @@ def compare_dfs_data(
 ) -> None:
     """Compares two Spark DataFrames for content equality.
 
+    Row order is ignored: every result row must match its own expected row, with floats
+    and decimals compared within `float_abs_tol`.
+
     Args:
         result_df (DataFrame): Actual DataFrame.
         expected_df (DataFrame): Expected DataFrame.
@@ -95,15 +99,95 @@ def compare_dfs_data(
     if len(result_rows) != len(expected_rows):
         raise AssertionError(f"Row count mismatch: actual={len(result_rows)} vs expected={len(expected_rows)}")
 
-    for row_num, (result_record, expected_record) in enumerate(zip(result_rows, expected_rows), start=1):
+    result_dicts = [row.asDict() for row in result_rows]
+    expected_dicts = [row.asDict() for row in expected_rows]
+
+    # Fast path: after sorting, matching rows are usually at the same position
+    first_mismatch: Optional[AssertionError] = None
+    for result_record, expected_record in zip(result_dicts, expected_dicts):
         try:
-            compare_dicts(
-                result_record.asDict(),
-                expected_record.asDict(),
-                float_abs_tol,
-            )
+            compare_dicts(result_record, expected_record, float_abs_tol)
         except AssertionError as ex:
-            raise AssertionError(f"Mismatch in row number: {row_num}") from ex
+            first_mismatch = ex
+            break
+    if first_mismatch is None:
+        return
+
+    # Floats that are equal within the tolerance can still sort in a different order, which
+    # misaligns the rows. Look for a one-to-one pairing of result and expected rows instead.
+    candidates = [
+        [
+            j
+            for j, expected_record in enumerate(expected_dicts)
+            if _rows_match(result_record, expected_record, float_abs_tol)
+        ]
+        for result_record in result_dicts
+    ]
+    match_of_result = _max_bipartite_matching(candidates, len(expected_dicts))
+    if all(j is not None for j in match_of_result):
+        return
+
+    matched_expected = {j for j in match_of_result if j is not None}
+    unmatched_result = [row for row, j in zip(result_dicts, match_of_result) if j is None]
+    unmatched_expected = [row for j, row in enumerate(expected_dicts) if j not in matched_expected]
+    max_shown = 10
+    raise AssertionError(
+        f"{len(unmatched_result)} result rows have no matching expected row (float_abs_tol={float_abs_tol}).\n"
+        f"Unmatched result rows: {unmatched_result[:max_shown]}\n"
+        f"Unmatched expected rows: {unmatched_expected[:max_shown]}"
+    ) from first_mismatch
+
+
+def _rows_match(result_row: dict[str, Any], expected_row: dict[str, Any], float_abs_tol: float) -> bool:
+    try:
+        compare_dicts(result_row, expected_row, float_abs_tol)
+    except AssertionError:
+        return False
+    return True
+
+
+def _max_bipartite_matching(candidates: list[list[int]], num_right: int) -> list[Optional[int]]:
+    """Finds a maximum one-to-one matching between left and right items.
+
+    Uses augmenting paths (Kuhn's algorithm) found with a breadth-first search, so it
+    doesn't recurse and works for any number of rows.
+
+    Args:
+        candidates (list[list[int]]): For each left item, the indexes of the right items it may match.
+        num_right (int): Number of right items.
+
+    Returns:
+        list[Optional[int]]: For each left item, the index of its matched right item, or None.
+    """
+    match_of_left: list[Optional[int]] = [None] * len(candidates)
+    match_of_right: list[Optional[int]] = [None] * num_right
+
+    for start in range(len(candidates)):
+        reached_from: dict[int, int] = {}  # right item -> left item it was reached from
+        queue = deque([start])
+        free_right: Optional[int] = None
+        while queue and free_right is None:
+            left = queue.popleft()
+            for right in candidates[left]:
+                if right in reached_from:
+                    continue
+                reached_from[right] = left
+                matched_left = match_of_right[right]
+                if matched_left is None:
+                    free_right = right
+                    break
+                queue.append(matched_left)
+
+        # Flip the matches along the path back to the start
+        right_item = free_right
+        while right_item is not None:
+            left = reached_from[right_item]
+            previous_right = match_of_left[left]
+            match_of_left[left] = right_item
+            match_of_right[right_item] = left
+            right_item = None if left == start else previous_right
+
+    return match_of_left
 
 
 def compare_dfs_schemas(

@@ -19,6 +19,7 @@ from pyspark.sql.types import (
 from pybujia import PyBujia, DataConversionError, DataParsingError
 from pybujia.helpers import (
     Literal,
+    _max_bipartite_matching,
     _resolve_arg,
     compare_dicts,
     compare_dfs_data,
@@ -427,3 +428,41 @@ class TestPyBujia:
     def test_spark_method_test_expected_dataframe_got_other(self) -> None:
         with pytest.raises(AssertionError, match="Expected a DataFrame, got str"):
             spark_method_test(lambda: "my_db.table1", self._fixtures, expected_result="my_db.table1")
+
+    def _xy_df(self, rows):
+        return self._spark.createDataFrame(rows, "x double, y string")
+
+    @pytest.mark.parametrize(
+        "result_rows, expected_rows",
+        [
+            # Sorting pairs (0.00, a) with (0.00, b), but each row has a match within the tolerance
+            ([(0.00, "a"), (0.01, "b")], [(0.02, "a"), (0.00, "b")]),
+            ([(0.05, "a"), (-0.05, "a"), (0.06, "b")], [(0.0, "a"), (0.12, "a"), (0.0, "b")]),
+        ],
+    )
+    def test_compare_dfs_data_close_floats_reordered(self, result_rows, expected_rows) -> None:
+        compare_dfs_data(self._xy_df(result_rows), self._xy_df(expected_rows), float_abs_tol=0.1)
+
+    @pytest.mark.parametrize(
+        "result_rows, expected_rows",
+        [
+            ([(0.0, "a"), (0.5, "b")], [(0.0, "a"), (0.0, "b")]),  # Out of tolerance
+            ([(0.0, "a"), (0.0, "a")], [(0.0, "a"), (0.3, "a")]),  # One expected row can't match two result rows
+        ],
+    )
+    def test_compare_dfs_data_close_floats_mismatch(self, result_rows, expected_rows) -> None:
+        with pytest.raises(AssertionError, match="1 result rows have no matching expected row"):
+            compare_dfs_data(self._xy_df(result_rows), self._xy_df(expected_rows), float_abs_tol=0.1)
+
+    @pytest.mark.parametrize(
+        "candidates, num_right, expected",
+        [
+            ([[0, 1], [0]], 2, [1, 0]),  # Needs an augmenting path: left 0 gives up right 0
+            ([[0], [0]], 1, [0, None]),
+            ([[1, 2], [0, 1], [0]], 3, [2, 1, 0]),  # Augmenting path of length 3
+            ([[], [0]], 1, [None, 0]),
+            ([], 0, []),
+        ],
+    )
+    def test_max_bipartite_matching(self, candidates, num_right, expected) -> None:
+        assert _max_bipartite_matching(candidates, num_right) == expected
