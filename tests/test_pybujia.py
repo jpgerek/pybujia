@@ -1,6 +1,7 @@
 import os
 import shutil
 import uuid
+import warnings
 
 import pytest
 
@@ -507,3 +508,18 @@ class TestPyBujia:
     def test_missing_table_raises_table_not_found(self, method) -> None:
         with pytest.raises(TableNotFoundError, match="my_db.missing"):
             getattr(self._fixtures, method)("my_db.missing")
+
+    def test_get_spark_session_warns_when_warehouse_dir_ignored(self, tmp_path) -> None:
+        with pytest.warns(UserWarning, match="warehouse_dir .* is ignored"):
+            session = get_spark_session(str(tmp_path / "other-warehouse"))
+        assert session is self._spark
+
+    def test_get_spark_session_no_warning_for_current_warehouse_dir(self) -> None:
+        current_dir = self._spark.sparkContext.getConf().get("spark.sql.warehouse.dir")
+        assert current_dir is not None
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            get_spark_session(current_dir)  # file: URI form
+            get_spark_session(current_dir.removeprefix("file:"))  # Plain path form
+        # Only pybujia's own warning matters: some pyspark versions warn about their internals here
+        assert not [w for w in caught if "is ignored" in str(w.message)]

@@ -2,9 +2,11 @@ import json
 import math
 import os
 import inspect
+import warnings
 from collections import deque
 from typing import Any, Callable, Optional, Union
 from decimal import Decimal, localcontext
+from urllib.parse import urlparse
 
 from . import PyBujia
 
@@ -281,6 +283,10 @@ def get_spark_session(
 ) -> SparkSession:
     """Creates a local SparkSession configured for testing.
 
+    If a session already exists it's reused, and settings that are fixed when Spark starts,
+    like the warehouse directory and the Java options, keep their first values. A warning
+    is raised when the requested warehouse directory differs from the one in use.
+
     Args:
         warehouse_dir (Optional[str]): Optional warehouse directory.
         extra_configs (Optional[dict[str, str]]): Additional Spark configs.
@@ -303,11 +309,40 @@ def get_spark_session(
     if extra_configs is not None:
         configs.update(extra_configs)
 
+    existing_session = SparkSession.getActiveSession()
+    if existing_session is not None:
+        _warn_if_warehouse_ignored(existing_session, str(configs["spark.sql.warehouse.dir"]))
+
     builder = SparkSession.builder.appName("unit-tests")  # type: ignore
     for key, value in configs.items():
         builder = builder.config(key, value)
 
     return builder.master("local[1]").getOrCreate()
+
+
+def _local_path(path: str) -> str:
+    """Normalizes a local path or file: URI, so equal directories compare equal."""
+    if path.startswith("file:"):
+        path = urlparse(path).path
+    return os.path.normpath(os.path.abspath(path))
+
+
+def _warn_if_warehouse_ignored(session: SparkSession, requested_dir: str) -> None:
+    """Warns when an existing session uses a different warehouse directory than requested.
+
+    The warehouse directory is read from the SparkContext configuration, which is fixed
+    when Spark starts and reflects the directory actually in use.
+    """
+    current_dir = session.sparkContext.getConf().get("spark.sql.warehouse.dir")
+    if current_dir is not None and _local_path(current_dir) == _local_path(requested_dir):
+        return
+    in_use = current_dir if current_dir is not None else "Spark's default"
+    warnings.warn(
+        f"A Spark session already exists, so warehouse_dir '{requested_dir}' is ignored and tables are "
+        f"stored in {in_use}. Only the first session's warehouse dir and Java options apply.",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 def get_table_schema(db_name: str, table_name: str, base_path: str) -> StructType:
