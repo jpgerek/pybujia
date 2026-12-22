@@ -11,10 +11,14 @@ from urllib.parse import urlparse
 from . import PyBujia
 
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql.types import ArrayType, DataType, MapType, StructType
+from pyspark.sql.types import ArrayType, DataType, DecimalType, DoubleType, FloatType, MapType, StructType
 
 
 DEFAULT_FLOAT_ABS_TOL: float = 1e-9
+
+# Most row comparisons compare_dfs_data makes to pair rows that sort out of order,
+# so a failing comparison of large DataFrames reports quickly instead of hanging.
+MAX_ROW_MATCHING_COMPARISONS: int = 1_000_000
 
 
 def _is_nan(value: Union[float, Decimal]) -> bool:
@@ -85,7 +89,11 @@ def compare_dfs_data(
     """Compares two Spark DataFrames for content equality.
 
     Row order is ignored: every result row must match its own expected row, with floats
-    and decimals compared within `float_abs_tol`.
+    and decimals compared within `float_abs_tol`. Rows are first compared in sorted order.
+    If that fails, rows are paired one-to-one within groups of rows whose non-fractional
+    columns are equal. When that would need more than MAX_ROW_MATCHING_COMPARISONS row
+    comparisons (large tables whose columns are mostly float, double or decimal), the pairing
+    is skipped and the comparison fails, even if a pairing within the tolerance might exist.
 
     Args:
         result_df (DataFrame): Actual DataFrame.
@@ -117,14 +125,29 @@ def compare_dfs_data(
 
     # Floats that are equal within the tolerance can still sort in a different order, which
     # misaligns the rows. Look for a one-to-one pairing of result and expected rows instead.
-    candidates = [
-        [
-            j
-            for j, expected_record in enumerate(expected_dicts)
-            if _rows_match(result_record, expected_record, float_abs_tol)
-        ]
-        for result_record in result_dicts
-    ]
+    # Rows can only match if all their non-fractional columns are equal, so only rows in the
+    # same group are compared.
+    fractional_columns = _fractional_columns(result_df.schema) | _fractional_columns(expected_df.schema)
+    exact_columns = sorted(set(result_df.columns) - fractional_columns)
+    groups: dict[Any, tuple[list[int], list[int]]] = {}
+    for i, record in enumerate(result_dicts):
+        groups.setdefault(_exact_key(record, exact_columns), ([], []))[0].append(i)
+    for j, record in enumerate(expected_dicts):
+        groups.setdefault(_exact_key(record, exact_columns), ([], []))[1].append(j)
+
+    num_comparisons = sum(len(result_ids) * len(expected_ids) for result_ids, expected_ids in groups.values())
+    if num_comparisons > MAX_ROW_MATCHING_COMPARISONS:
+        raise AssertionError(
+            f"Rows differ at their sorted positions (float_abs_tol={float_abs_tol}). Matching rows one-to-one "
+            f"was skipped: it needs {num_comparisons} row comparisons, the limit is {MAX_ROW_MATCHING_COMPARISONS}. "
+            "The rows may still match within the tolerance in a different order; raise "
+            "pybujia.helpers.MAX_ROW_MATCHING_COMPARISONS to check."
+        ) from first_mismatch
+
+    candidates: list[list[int]] = [[] for _ in result_dicts]
+    for result_ids, expected_ids in groups.values():
+        for i in result_ids:
+            candidates[i] = [j for j in expected_ids if _rows_match(result_dicts[i], expected_dicts[j], float_abs_tol)]
     match_of_result = _max_bipartite_matching(candidates, len(expected_dicts))
     if all(j is not None for j in match_of_result):
         return
@@ -138,6 +161,26 @@ def compare_dfs_data(
         f"Unmatched result rows: {unmatched_result[:max_shown]}\n"
         f"Unmatched expected rows: {unmatched_expected[:max_shown]}"
     ) from first_mismatch
+
+
+def _fractional_columns(schema: StructType) -> set[str]:
+    """Names of the top-level columns compared with a tolerance: float, double and decimal."""
+    return {field.name for field in schema.fields if isinstance(field.dataType, (FloatType, DoubleType, DecimalType))}
+
+
+def _hashable(value: Any) -> Any:
+    """Converts a collected Spark value to a hashable one that's equal exactly when the values are equal."""
+    if isinstance(value, dict):
+        return frozenset((_hashable(key), _hashable(item)) for key, item in value.items())
+    if isinstance(value, (list, tuple)):  # Includes Row, which compares as a tuple
+        return tuple(_hashable(item) for item in value)
+    if isinstance(value, bytearray):
+        return bytes(value)
+    return value
+
+
+def _exact_key(record: dict[str, Any], exact_columns: list[str]) -> tuple:
+    return tuple(_hashable(record[column]) for column in exact_columns)
 
 
 def _rows_match(result_row: dict[str, Any], expected_row: dict[str, Any], float_abs_tol: float) -> bool:
@@ -419,8 +462,10 @@ def spark_job_test(
     # Drop output tables left over from earlier runs, so a job that doesn't write its
     # output fails instead of passing against stale data. Outputs that are also inputs
     # (jobs that read and overwrite the same table) were just populated above and are kept.
+    # Spark resolves unquoted table names case-insensitively, so compare them the same way.
+    input_names = {(db.lower(), table.lower()) for db, table in input_tables}
     for db_name, table_name in output_tables:
-        if (db_name, table_name) not in input_tables:
+        if (db_name.lower(), table_name.lower()) not in input_names:
             spark_session.sql(f"DROP TABLE IF EXISTS {db_name}.{table_name}")
 
     run_spark_job()

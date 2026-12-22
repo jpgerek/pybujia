@@ -27,8 +27,10 @@ from pybujia.helpers import (
     compare_dfs_schemas,
     get_spark_session,
     get_table_schema,
+    spark_job_test,
     spark_method_test,
 )
+import pybujia.helpers
 
 
 class TestPyBujia:
@@ -531,3 +533,39 @@ class TestPyBujia:
             session = get_spark_session()
         assert session is self._spark
         assert not [w for w in caught if "is ignored" in str(w.message)]
+
+    def test_spark_job_test_keeps_output_that_is_input_in_other_case(self, tmp_path) -> None:
+        path = self._write_fixture(
+            tmp_path,
+            "# Table: case_db.events\n| id `integer` |\n| --- |\n| 1 |\n\n"
+            "# Table: CASE_DB.EVENTS__expected\n| id `integer` |\n| --- |\n| 1 |\n",
+        )
+        # Spark resolves names case-insensitively: the output is the input table, so it must not be dropped
+        spark_job_test(
+            self._spark,
+            [("case_db", "events")],
+            [("CASE_DB", "EVENTS")],
+            lambda: None,
+            PyBujia(path, self._spark),
+        )
+
+    @pytest.mark.parametrize(
+        "result_rows, expected_rows",
+        [
+            ([(0.00, [1, 2], ("a", 1)), (0.01, [3], ("b", 2))], [(0.02, [1, 2], ("a", 1)), (0.00, [3], ("b", 2))]),
+        ],
+    )
+    def test_compare_dfs_data_close_floats_with_nested_columns(self, result_rows, expected_rows) -> None:
+        schema = "x double, arr array<int>, s struct<k: string, v: int>"
+        compare_dfs_data(
+            self._spark.createDataFrame(result_rows, schema),
+            self._spark.createDataFrame(expected_rows, schema),
+            float_abs_tol=0.1,
+        )
+
+    def test_compare_dfs_data_matching_skipped_above_limit(self, monkeypatch) -> None:
+        monkeypatch.setattr(pybujia.helpers, "MAX_ROW_MATCHING_COMPARISONS", 1)
+        result = self._xy_df([(0.00, "a"), (0.01, "a")])
+        expected = self._xy_df([(0.5, "a"), (0.6, "a")])
+        with pytest.raises(AssertionError, match="Matching rows one-to-one was skipped"):
+            compare_dfs_data(result, expected, float_abs_tol=0.1)
