@@ -16,18 +16,20 @@ class UserActionsJob:
         (DB_NAME, "output"),
     ]
 
+    # Events that make a user active
+    ACTIVE_EVENT_TYPES: Final[tuple[str, ...]] = ("sign-in", "like", "comment")
+
     def __init__(self, spark: SparkSession) -> None:
         self._spark = spark
 
     def _transformation(self, user_actions_df: DataFrame) -> DataFrame:
-        clean_df = (
-            user_actions_df.withColumn("current_year_month", F.date_format("event_date", "yyyy-MM"))
-            .withColumn(
-                "previous_year_month",
-                F.date_format(F.add_months(user_actions_df.event_date, -1), "yyyy-MM"),
-            )
-            .select("user_id", "current_year_month", "previous_year_month")
-        )
+        active_events_df = user_actions_df.where(F.col("event_type").isin(*self.ACTIVE_EVENT_TYPES))
+        # One row per user and month, so the join below counts each user once
+        clean_df = active_events_df.select(
+            "user_id",
+            F.date_format("event_date", "yyyy-MM").alias("current_year_month"),
+            F.date_format(F.add_months("event_date", -1), "yyyy-MM").alias("previous_year_month"),
+        ).distinct()
 
         return (
             clean_df.alias("current")
@@ -46,7 +48,8 @@ class UserActionsJob:
         return self._spark.sql(
             """
             WITH clean AS (
-                SELECT
+                -- One row per user and month, so the join below counts each user once
+                SELECT DISTINCT
                     user_id,
                     DATE_FORMAT(event_date, 'yyyy-MM') current_year_month,
                     DATE_FORMAT(ADD_MONTHS(event_date, -1), 'yyyy-MM') previous_year_month
