@@ -74,6 +74,12 @@ jobs:
             os: ubuntu-latest
             java-version: "17"
 
+          # pyspark 4.3.0, the latest release (needs Python 3.11+)
+          - pyspark-version: "4.3.0"
+            python-version: "3.13"
+            os: ubuntu-latest
+            java-version: "17"
+
           # macos
 
           # pyspark 3.3.0
