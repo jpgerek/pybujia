@@ -156,8 +156,14 @@ class PyBujia:
 
         Returns:
             StructType: The schema for the table.
+
+        Raises:
+            TableNotFoundError: If table name does not exist.
         """
-        return self._schemas[name]
+        try:
+            return self._schemas[name]
+        except KeyError as ex:
+            raise TableNotFoundError(f"Table not found '{name}'") from ex
 
     def get_dataframe(self, name: str) -> DataFrame:
         """Gets a Spark DataFrame from a table.

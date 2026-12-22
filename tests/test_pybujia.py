@@ -19,7 +19,7 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from pybujia import PyBujia, DataConversionError, DataParsingError
+from pybujia import PyBujia, DataConversionError, DataParsingError, TableNotFoundError
 from pybujia.helpers import (
     Literal,
     _max_bipartite_matching,
@@ -502,3 +502,8 @@ class TestPyBujia:
         expected_schema = self._one_column_schema(StructType([StructField("a", LongType(), True)]))
         with pytest.raises(AssertionError, match="Schemas mismatch found"):
             compare_dfs_schemas(result_schema, expected_schema, check_nullability=check_nullability)
+
+    @pytest.mark.parametrize("method", ["get_schema", "get_table", "get_dataframe"])
+    def test_missing_table_raises_table_not_found(self, method) -> None:
+        with pytest.raises(TableNotFoundError, match="my_db.missing"):
+            getattr(self._fixtures, method)("my_db.missing")
