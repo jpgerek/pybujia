@@ -184,6 +184,42 @@ PYTHONPATH=. python3 -m pytest -vvs examples/user_retention/tests/test_user_acti
 
 You can check the example full implementation [here](examples/user_retention/)
 
+## Sharing one Spark session across test files
+
+`get_spark_session()` returns the Spark session already running in the process, if there is one. Spark fixes some settings, like the warehouse directory where tables are stored, when the first session starts, so a later call can't change them. Passing a different `warehouse_dir` to a later call gives a `UserWarning`, and the first directory keeps being used.
+
+To give the whole test run one session and one warehouse directory, create it in a `conftest.py` at the root of your tests:
+
+```python
+from typing import Iterator
+
+import pytest
+
+from pybujia.helpers import get_spark_session
+
+from pyspark.sql import SparkSession
+
+
+@pytest.fixture(scope="session", autouse=True)
+def spark_session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[SparkSession]:
+    spark = get_spark_session(str(tmp_path_factory.mktemp("pyspark-warehouse")))
+    yield spark
+    spark.stop()
+```
+
+The fixture runs before any test class is set up. In each test class, call `get_spark_session()` without a directory to reuse that session:
+
+```python
+class TestUserActionsJob:
+    _spark: SparkSession
+
+    @classmethod
+    def setup_class(cls) -> None:
+        cls._spark = get_spark_session()
+```
+
+Without a `conftest.py`, the first call creates the session with a `pyspark-data` directory next to the calling test file.
+
 ## Structure and Guidelines for Data Fixtures
 
 To define a table in a data fixture, begin the line with the keyword **"Table:"** - any preceding header symbols "###" won't interfere with detection, as the parser will still interpret it correctly.
