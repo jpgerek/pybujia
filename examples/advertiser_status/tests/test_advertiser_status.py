@@ -1,6 +1,4 @@
 import os
-import shutil
-import uuid
 
 from typing import Final
 
@@ -18,24 +16,17 @@ from advertiser_status.advertiser_status_job import AdvertiserStatusJob
 
 class TestAdvertiserStatusJob:
     CURRENT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-    PYSPARK_DATA_DIR: Final[str] = os.path.join(CURRENT_DIR, "pyspark-data", str(uuid.uuid4()))
 
     _spark: SparkSession
 
     @classmethod
     def setup_class(cls) -> None:
-        cls.teardown_class()
-
-        cls._spark = get_spark_session(cls.PYSPARK_DATA_DIR)
+        cls._spark = get_spark_session()  # Reuses the session from conftest.py
 
         all_tables = AdvertiserStatusJob.INPUT_TABLES + AdvertiserStatusJob.OUTPUT_TABLES
         all_dbs = {db for db, _ in all_tables}
         for db in all_dbs:
             cls._spark.sql(f"CREATE DATABASE IF NOT EXISTS {db}")
-
-    @classmethod
-    def teardown_class(cls) -> None:
-        shutil.rmtree(cls.PYSPARK_DATA_DIR, ignore_errors=True)
 
     def test_user_actions_job_example(self) -> None:
         fixtures = PyBujia(

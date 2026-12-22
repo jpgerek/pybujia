@@ -1,6 +1,4 @@
 import os
-import shutil
-import uuid
 
 from typing import Final
 from datetime import datetime
@@ -26,7 +24,6 @@ from pyspark.sql.types import StructType
 
 class TestPysparkJob:
     CURRENT_DIR: Final[str] = os.path.dirname(os.path.abspath(__file__))
-    PYSPARK_DATA_DIR: Final[str] = os.path.join(CURRENT_DIR, "pyspark-data", str(uuid.uuid4()))
     FIXTURES_FILE = os.path.join(CURRENT_DIR, "pyspark_job.tests.md")
 
     _spark: SparkSession
@@ -34,9 +31,7 @@ class TestPysparkJob:
 
     @classmethod
     def setup_class(cls) -> None:
-        cls.teardown_class()
-
-        cls._spark = get_spark_session(cls.PYSPARK_DATA_DIR)
+        cls._spark = get_spark_session()  # Reuses the session from conftest.py
 
         all_tables = MyPySparkJob.INPUT_TABLES + MyPySparkJob.OUTPUT_TABLES
         all_dbs = {db for db, _ in all_tables}
@@ -46,10 +41,6 @@ class TestPysparkJob:
         # Freezing time so the unit tests pass every day
         cls._current_datetime = datetime(2025, 1, 1, 9, 0, 0)
         MyPySparkJob.set_current_datetime(cls._current_datetime)
-
-    @classmethod
-    def teardown_class(cls) -> None:
-        shutil.rmtree(cls.PYSPARK_DATA_DIR, ignore_errors=True)
 
     def test__transformation(self) -> None:
         """Test only for the transformation method"""

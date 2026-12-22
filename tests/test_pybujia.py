@@ -1,12 +1,9 @@
 import os
-import shutil
-import uuid
 import warnings
 
 import pytest
 
 
-from typing import Final
 from decimal import Decimal
 from pyspark.sql import SparkSession
 from pyspark.sql.types import (
@@ -37,21 +34,14 @@ from pybujia.helpers import (
 class TestPyBujia:
     CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
     FILE_FIXTURES_PATH = os.path.join(CURRENT_DIR, "pyspark_job.tests.md")
-    PYSPARK_DATA_DIR: Final[str] = os.path.join(CURRENT_DIR, "pyspark-data", str(uuid.uuid4()))
 
     _spark: SparkSession
     _fixtures: PyBujia
 
     @classmethod
     def setup_class(cls) -> None:
-        cls.teardown_class()
-
-        cls._spark = get_spark_session(cls.PYSPARK_DATA_DIR)
+        cls._spark = get_spark_session()  # Reuses the session from conftest.py
         cls._fixtures = PyBujia(cls.FILE_FIXTURES_PATH, cls._spark)
-
-    @classmethod
-    def teardown_class(cls) -> None:
-        shutil.rmtree(cls.PYSPARK_DATA_DIR, ignore_errors=True)
 
     def test_compare_dicts_exact_match(self):
         result = {"a": 1, "b": "foo", "c": 3.14}
