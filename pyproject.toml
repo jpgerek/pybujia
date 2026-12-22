@@ -47,6 +47,22 @@ exclude = "build/"
 strict = false
 ignore_missing_imports = true
 
+[tool.pyright]
+# Pyright's defaults are listed too, so they still apply on versions where a custom exclude replaces them
+exclude = [
+  "**/node_modules",
+  "**/__pycache__",
+  "**/.*",
+  "build",
+  "dist",
+  "venv",
+  "env",
+  "myenv",
+  "ENV",
+  "env.bak",
+  "venv.bak",
+]
+
 [tool.black]
 line-length = 120
 
