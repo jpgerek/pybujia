@@ -16,7 +16,7 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from pybujia import PyBujia, DataParsingError
+from pybujia import PyBujia, DataConversionError, DataParsingError
 from pybujia.helpers import (
     Literal,
     _resolve_arg,
@@ -337,3 +337,80 @@ class TestPyBujia:
     def test_convert_to_struct_type(self, input_schema, expected_struct):
         result = PyBujia._convert_to_struct_type(input_schema)
         assert result.jsonValue() == expected_struct.jsonValue()
+
+    def _write_fixture(self, tmp_path, content: str) -> str:
+        path = tmp_path / "fixture.tests.md"
+        path.write_text(content)
+        return str(path)
+
+    @pytest.mark.parametrize("value", ["yes", "1", "ture", ""])
+    def test_invalid_boolean_raises(self, tmp_path, value) -> None:
+        path = self._write_fixture(tmp_path, f"# Table: t.b\n| a `boolean` |\n| --- |\n| {value} |\n")
+        fixtures = PyBujia(path, self._spark)
+        with pytest.raises(DataConversionError):
+            fixtures.get_table("t.b")
+
+    def test_valid_booleans_and_null(self, tmp_path) -> None:
+        path = self._write_fixture(
+            tmp_path, "# Table: t.b\n| a `boolean` |\n| --- |\n| true |\n| FALSE |\n| <NULL> |\n"
+        )
+        assert PyBujia(path, self._spark).get_table("t.b") == [{"a": True}, {"a": False}, {"a": None}]
+
+    @pytest.mark.parametrize(
+        "rows",
+        [
+            "| 1 | 2\n",  # missing trailing pipe drops the last value
+            "| 1 |\n",  # too few values
+            "| 1 | 2 | 3 |\n",  # too many values
+        ],
+    )
+    def test_row_width_mismatch_raises(self, tmp_path, rows) -> None:
+        path = self._write_fixture(tmp_path, "# Table: t.w\n| a `integer` | b `integer` |\n| --- | --- |\n" + rows)
+        with pytest.raises(DataParsingError, match="t.w"):
+            PyBujia(path, self._spark)
+
+    def test_types_row_width_mismatch_raises(self, tmp_path) -> None:
+        path = self._write_fixture(tmp_path, "# Table: t.w\n| a | b |\n| --- | --- |\n| integer |\n| 1 | 2 |\n")
+        with pytest.raises(DataParsingError, match="data types"):
+            PyBujia(path, self._spark)
+
+    def test_duplicated_table_raises(self, tmp_path) -> None:
+        table = "# Table: t.dup\n| a `integer` |\n| --- |\n| 1 |\n\n"
+        path = self._write_fixture(tmp_path, table + table)
+        with pytest.raises(DataParsingError, match="more than once"):
+            PyBujia(path, self._spark)
+
+    def test_duplicated_column_raises(self, tmp_path) -> None:
+        path = self._write_fixture(tmp_path, "# Table: t.c\n| a `integer` | a `string` |\n| --- | --- |\n| 1 | x |\n")
+        with pytest.raises(DataParsingError, match="Duplicated column"):
+            PyBujia(path, self._spark)
+
+    @pytest.mark.parametrize(
+        "result, expected",
+        [
+            (Decimal("10000000000000000"), Decimal("10000000000000001")),  # Lost when converted to float
+            (Decimal("0.10000000000000000001"), Decimal("0.1")),
+            (float("nan"), 1.0),
+            (Decimal("NaN"), Decimal("1")),
+        ],
+    )
+    def test_compare_dicts_numeric_mismatch(self, result, expected) -> None:
+        with pytest.raises(AssertionError):
+            compare_dicts({"x": result}, {"x": expected}, float_abs_tol=0.0)
+
+    @pytest.mark.parametrize(
+        "result, expected, tol",
+        [
+            (float("nan"), float("nan"), 0.0),
+            (Decimal("NaN"), Decimal("NaN"), 0.0),
+            (float("inf"), float("inf"), 0.0),
+            (Decimal("1.0005"), 1.0, 1e-3),  # Mixed Decimal and float
+            (
+                Decimal("12345678901234567890123456789012.345678"),
+                Decimal("12345678901234567890123456789012.345679"),
+                1e-5,
+            ),
+        ],
+    )
+    def test_compare_dicts_numeric_match(self, result, expected, tol) -> None:
+        compare_dicts({"x": result}, {"x": expected}, float_abs_tol=tol)

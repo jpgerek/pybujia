@@ -5,6 +5,8 @@ import uuid
 from typing import Final
 from datetime import datetime
 
+import pytest
+
 from pybujia import PyBujia
 
 from pybujia.helpers import (
@@ -178,3 +180,22 @@ class TestPysparkJob:
             lambda: MyPySparkJob(self._spark).run(),
             fixtures,
         )
+
+    def test_spark_job_without_output_write_fails(self) -> None:
+        """A job that doesn't write its output must fail, even if an earlier run left the output table behind"""
+        fixtures = PyBujia(self.FIXTURES_FILE, self._spark)
+        spark_job_test(
+            self._spark,
+            MyPySparkJob.INPUT_TABLES,
+            MyPySparkJob.OUTPUT_TABLES,
+            lambda: MyPySparkJob(self._spark).run(),
+            fixtures,
+        )
+        with pytest.raises(Exception, match="(?i)table.or.view.not.found"):
+            spark_job_test(
+                self._spark,
+                MyPySparkJob.INPUT_TABLES,
+                MyPySparkJob.OUTPUT_TABLES,
+                lambda: None,  # Doesn't write anything
+                fixtures,
+            )

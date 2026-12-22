@@ -3,7 +3,7 @@ import math
 import os
 import inspect
 from typing import Any, Callable, Optional, Union
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 from . import PyBujia
 
@@ -12,6 +12,29 @@ from pyspark.sql.types import StructType
 
 
 DEFAULT_FLOAT_ABS_TOL: float = 1e-9
+
+
+def _is_nan(value: Union[float, Decimal]) -> bool:
+    return value.is_nan() if isinstance(value, Decimal) else math.isnan(value)
+
+
+def _numbers_close(a: Union[float, Decimal], b: Union[float, Decimal], abs_tol: float) -> bool:
+    """Checks whether two floats/decimals are equal within an absolute tolerance.
+
+    Two NaNs are considered equal. When a Decimal is involved the difference is
+    computed with Decimal arithmetic, so no precision is lost to a float conversion.
+    """
+    if _is_nan(a) or _is_nan(b):
+        return _is_nan(a) and _is_nan(b)
+    if a == b:
+        return True
+    if isinstance(a, Decimal) or isinstance(b, Decimal):
+        a_dec = a if isinstance(a, Decimal) else Decimal(str(a))
+        b_dec = b if isinstance(b, Decimal) else Decimal(str(b))
+        with localcontext() as ctx:
+            ctx.prec = 100  # More than Spark's max decimal precision (38) on both sides of the subtraction
+            return abs(a_dec - b_dec) <= Decimal(str(abs_tol))
+    return math.isclose(a, b, rel_tol=0.0, abs_tol=abs_tol)
 
 
 def compare_dicts(
@@ -42,7 +65,7 @@ def compare_dicts(
     for field, result_value in result_row.items():
         expected_value = expected_row[field]
         if isinstance(result_value, (float, Decimal)) and isinstance(expected_value, (float, Decimal)):
-            assert math.isclose(result_value, expected_value, rel_tol=0.0, abs_tol=float_abs_tol), (
+            assert _numbers_close(result_value, expected_value, float_abs_tol), (
                 f"Field '{field}' mismatch: {result_value} != {expected_value} "
                 f"(float_abs_tol={float_abs_tol}) — Row: {result_row} vs {expected_row}"
             )
@@ -229,6 +252,13 @@ def spark_job_test(
         df = fixtures.get_dataframe(fully_qualified_name)
         df.write.mode("overwrite").saveAsTable(fully_qualified_name)
 
+    # Drop output tables left over from earlier runs, so a job that doesn't write its
+    # output fails instead of passing against stale data. Outputs that are also inputs
+    # (jobs that read and overwrite the same table) were just populated above and are kept.
+    for db_name, table_name in output_tables:
+        if (db_name, table_name) not in input_tables:
+            spark_session.sql(f"DROP TABLE IF EXISTS {db_name}.{table_name}")
+
     run_spark_job()
 
     if no_assert:
@@ -362,6 +392,6 @@ def spark_method_test(
             if check_schemas:
                 compare_dfs_schemas(result_df.schema, expected_df.schema, check_schemas_nullability)
         elif isinstance(val, (float, Decimal)) and isinstance(val_exp, (float, Decimal)):
-            assert math.isclose(val, val_exp, rel_tol=0.0, abs_tol=float_abs_tol), f"mismatch: {val} != {val_exp} "
+            assert _numbers_close(val, val_exp, float_abs_tol), f"mismatch: {val} != {val_exp} "
         else:
             assert val == val_exp, f"mismatch: {val} != {val_exp}"
