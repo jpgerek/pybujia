@@ -25,6 +25,7 @@ from pybujia.helpers import (
     compare_dfs_schemas,
     get_spark_session,
     get_table_schema,
+    spark_method_test,
 )
 
 
@@ -414,3 +415,15 @@ class TestPyBujia:
     )
     def test_compare_dicts_numeric_match(self, result, expected, tol) -> None:
         compare_dicts({"x": result}, {"x": expected}, float_abs_tol=tol)
+
+    @pytest.mark.parametrize("returned", ["hello", "my_db.table1"])  # The second one is also a fixture name
+    def test_spark_method_test_returned_string(self, returned) -> None:
+        spark_method_test(lambda: returned, self._fixtures, expected_result=Literal(returned))
+
+    def test_spark_method_test_returned_string_mismatch(self) -> None:
+        with pytest.raises(AssertionError, match="mismatch"):
+            spark_method_test(lambda: "hello", self._fixtures, expected_result=Literal("bye"))
+
+    def test_spark_method_test_expected_dataframe_got_other(self) -> None:
+        with pytest.raises(AssertionError, match="Expected a DataFrame, got str"):
+            spark_method_test(lambda: "my_db.table1", self._fixtures, expected_result="my_db.table1")

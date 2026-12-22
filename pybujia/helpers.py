@@ -382,10 +382,12 @@ def spark_method_test(
     assert len(result) == len(expected_result), f"Expected {len(expected_result)} outputs, got {len(result)}"
 
     for res_val, res_exp_val in zip(result, expected_result):
-        val = _resolve_arg(res_val, fixtures)
+        # Only the expected values reference fixtures, the method's results are compared as returned
+        val = res_val
         val_exp = _resolve_arg(res_exp_val, fixtures)
 
         if isinstance(val_exp, DataFrame):
+            assert isinstance(val, DataFrame), f"Expected a DataFrame, got {type(val).__name__}: {val!r}"
             result_df = val
             expected_df = val_exp
             compare_dfs_data(result_df, expected_df, float_abs_tol)
