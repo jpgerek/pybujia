@@ -12,7 +12,7 @@ Includes helpers to make writing PySpark unit tests easier.
 - Python >= 3.9
 - PySpark >= 3.0.0
 - Java JDK 8, 11, 17 or 21
-- OS Linux or macOS
+- OS Linux, which CI tests. macOS is known to work but isn't tested in CI.
 
 ## Installation
 

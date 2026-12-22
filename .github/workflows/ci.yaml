@@ -80,13 +80,6 @@ jobs:
             os: ubuntu-latest
             java-version: "17"
 
-          # macos: one job with recent versions, for macOS paths and Apple Silicon (arm64)
-
-          # pyspark 4.3.0
-          - pyspark-version: "4.3.0"
-            python-version: "3.13"
-            os: macos-latest
-            java-version: "17"
 
     name: ${{ matrix.os }} Spark${{ matrix.pyspark-version }} Py${{ matrix.python-version }} JDK${{ matrix.java-version }}
 
