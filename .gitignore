@@ -5,6 +5,12 @@ pybujia.egg-info/
 .tox/
 build/
 
+# Spark test output (warehouse and metastore)
+pyspark-data/
+spark-warehouse/
+metastore_db/
+derby.log
+
 # Cache directories
 .mypy_cache/
 .pytest_cache/
